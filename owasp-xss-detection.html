@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>OWASP Top 10 Live Demo — Stored XSS + Payload Detection</title>
+<style>
+  :root{
+    --ink:#1b1f23;
+    --paper:#f6f3ee;
+    --line:#d8d2c4;
+    --danger:#a3323a;
+    --safe:#2f6b4f;
+    --accent:#3b4a6b;
+    --mono: 'Courier New', monospace;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family: Georgia, 'Times New Roman', serif;
+    padding:40px 20px;
+  }
+  .wrap{max-width:760px;margin:0 auto;}
+  h1{
+    font-size:2.1rem;
+    letter-spacing:-0.01em;
+    margin-bottom:4px;
+    border-bottom:3px solid var(--ink);
+    padding-bottom:14px;
+  }
+  .sub{
+    font-family: var(--mono);
+    font-size:0.85rem;
+    color:#555;
+    margin-top:0;
+    margin-bottom:30px;
+  }
+  .toggle-row{
+    display:flex;
+    gap:10px;
+    margin-bottom:24px;
+  }
+  button.mode{
+    flex:1;
+    padding:14px;
+    font-family: var(--mono);
+    font-size:0.85rem;
+    letter-spacing:0.05em;
+    text-transform:uppercase;
+    border:2px solid var(--ink);
+    background:var(--paper);
+    cursor:pointer;
+    transition:all .15s ease;
+  }
+  button.mode.active-vuln{
+    background:var(--danger);
+    color:#fff;
+    border-color:var(--danger);
+  }
+  button.mode.active-safe{
+    background:var(--safe);
+    color:#fff;
+    border-color:var(--safe);
+  }
+  .panel{
+    border:2px solid var(--ink);
+    padding:24px;
+    margin-bottom:20px;
+    background:#fff;
+  }
+  .status{
+    font-family: var(--mono);
+    font-size:0.75rem;
+    text-transform:uppercase;
+    letter-spacing:0.08em;
+    padding:6px 10px;
+    display:inline-block;
+    margin-bottom:16px;
+    border:1px solid;
+  }
+  .status.vuln{color:var(--danger);border-color:var(--danger);}
+  .status.safe{color:var(--safe);border-color:var(--safe);}
+  textarea{
+    width:100%;
+    min-height:70px;
+    font-family: var(--mono);
+    font-size:0.9rem;
+    padding:10px;
+    border:1px solid var(--line);
+    resize:vertical;
+    margin-bottom:10px;
+  }
+  button.post{
+    font-family: var(--mono);
+    padding:10px 18px;
+    background:var(--ink);
+    color:#fff;
+    border:none;
+    cursor:pointer;
+    text-transform:uppercase;
+    font-size:0.8rem;
+    letter-spacing:0.05em;
+    margin-right:8px;
+  }
+  .comments{margin-top:20px;}
+  .comment{
+    border-left:3px solid var(--line);
+    padding:10px 14px;
+    margin-bottom:10px;
+    font-size:0.95rem;
+    background:#faf8f4;
+  }
+  .explain{
+    font-size:0.95rem;
+    line-height:1.6;
+    border-top:1px solid var(--line);
+    padding-top:16px;
+    margin-top:16px;
+  }
+  .explain strong{color:var(--accent);}
+  footer{
+    font-family: var(--mono);
+    font-size:0.75rem;
+    color:#888;
+    text-align:center;
+    margin-top:30px;
+  }
+  .live-warning{
+    display:none;
+    font-family: var(--mono);
+    font-size:0.8rem;
+    background:#fdeceb;
+    border:1px solid var(--danger);
+    color:var(--danger);
+    padding:10px 12px;
+    margin-bottom:10px;
+  }
+  .live-warning.show{display:block;}
+  .live-safe{
+    display:none;
+    font-family: var(--mono);
+    font-size:0.8rem;
+    background:#eaf5ee;
+    border:1px solid var(--safe);
+    color:var(--safe);
+    padding:10px 12px;
+    margin-bottom:10px;
+  }
+  .live-safe.show{display:block;}
+  textarea.flagged{
+    border-color:var(--danger);
+    background:#fff8f7;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>OWASP Top 10: Stored XSS, Live</h1>
+  <p class="sub">Demos Injection / XSS in a comment box, plus a real-time payload detector that warns and locks input before you post. Toggle modes below.</p>
+
+  <div class="toggle-row">
+    <button class="mode active-vuln" id="btnVuln" onclick="setMode('vuln')">Vulnerable mode</button>
+    <button class="mode" id="btnSafe" onclick="setMode('safe')">Fixed mode</button>
+  </div>
+
+  <div class="panel">
+    <span class="status vuln" id="statusTag">⚠ No input sanitization</span>
+
+    <div class="live-warning" id="liveWarning">⚠ This looks like HTML/JavaScript, not plain text. Typing is locked — click "Clear &amp; try again" to continue. Reason: <span id="warnReason"></span></div>
+    <div class="live-safe" id="liveSafe">✓ Looks like plain text — safe to post</div>
+
+    <textarea id="commentInput" placeholder="Write a comment..." oninput="checkPayload()"></textarea>
+    <button class="post" onclick="postComment()">Post comment</button>
+    <button class="post" id="clearBtn" onclick="clearInput()" style="display:none;background:var(--danger);">Clear &amp; try again</button>
+
+    <div class="comments" id="commentsList"></div>
+
+    <div class="explain" id="explainBox">
+      <strong>What's happening:</strong> in vulnerable mode, whatever you type is inserted straight into the page's HTML using <code>innerHTML</code>. If it contains a script or an event handler like <code>onerror</code>, the browser executes it. On a real site this could steal session cookies, deface the page, or redirect users — this is stored XSS because it would normally be saved server-side and served to every visitor.
+    </div>
+  </div>
+
+  <footer>Built as a self-contained demo — no backend, view source freely.</footer>
+</div>
+
+<script>
+let mode = 'vuln';
+let comments = [];
+
+function setMode(m){
+  mode = m;
+  document.getElementById('btnVuln').className = 'mode' + (m==='vuln' ? ' active-vuln' : '');
+  document.getElementById('btnSafe').className = 'mode' + (m==='safe' ? ' active-safe' : '');
+  const tag = document.getElementById('statusTag');
+  const explain = document.getElementById('explainBox');
+
+  if(m==='vuln'){
+    tag.className = 'status vuln';
+    tag.textContent = '⚠ No input sanitization';
+    explain.innerHTML = "<strong>What's happening:</strong> in vulnerable mode, whatever you type is inserted straight into the page's HTML using <code>innerHTML</code>. If it contains a script or an event handler like <code>onerror</code>, the browser executes it. On a real site this could steal session cookies, deface the page, or redirect users — this is stored XSS because it would normally be saved server-side and served to every visitor.";
+  } else {
+    tag.className = 'status safe';
+    tag.textContent = '✓ Input escaped before render';
+    explain.innerHTML = "<strong>What changed:</strong> the fix inserts comments using <code>textContent</code> instead of <code>innerHTML</code>, so any HTML/JS you type is treated as plain text, not executable code. This is one real mitigation from the OWASP cheat sheet for XSS: never render untrusted input as HTML; escape it, or use a sanitization library (e.g. DOMPurify) if some HTML must be allowed.";
+  }
+  render();
+}
+
+// --- Payload detection ---
+// Each pattern targets a common way malicious input sneaks into a page.
+const payloadPatterns = [
+  { re: /<\s*script/i, reason: "contains a &lt;script&gt; tag" },
+  { re: /on\w+\s*=/i, reason: "contains an event handler (like onerror=, onclick=)" },
+  { re: /<\s*img[^>]*onerror/i, reason: "contains an image tag with an onerror trigger" },
+  { re: /javascript\s*:/i, reason: "contains a javascript: link" },
+  { re: /<\s*iframe/i, reason: "contains an &lt;iframe&gt; tag" },
+  { re: /<[a-z!/][^>]*>/i, reason: "contains raw HTML tags" }
+];
+
+function checkPayload(){
+  const val = document.getElementById('commentInput').value;
+  const warnBox = document.getElementById('liveWarning');
+  const safeBox = document.getElementById('liveSafe');
+  const reasonSpan = document.getElementById('warnReason');
+  const textarea = document.getElementById('commentInput');
+
+  if(!val.trim()){
+    warnBox.classList.remove('show');
+    safeBox.classList.remove('show');
+    textarea.classList.remove('flagged');
+    return;
+  }
+
+  const hit = payloadPatterns.find(p => p.re.test(val));
+  if(hit){
+    reasonSpan.textContent = hit.reason;
+    warnBox.classList.add('show');
+    safeBox.classList.remove('show');
+    textarea.classList.add('flagged');
+    textarea.readOnly = true;
+    document.getElementById('clearBtn').style.display = 'inline-block';
+  } else {
+    warnBox.classList.remove('show');
+    safeBox.classList.add('show');
+    textarea.classList.remove('flagged');
+  }
+}
+
+function clearInput(){
+  const textarea = document.getElementById('commentInput');
+  textarea.value = '';
+  textarea.readOnly = false;
+  textarea.classList.remove('flagged');
+  document.getElementById('liveWarning').classList.remove('show');
+  document.getElementById('liveSafe').classList.remove('show');
+  document.getElementById('clearBtn').style.display = 'none';
+  textarea.focus();
+}
+
+function postComment(){
+  const val = document.getElementById('commentInput').value;
+  if(!val.trim()) return;
+  comments.unshift(val);
+  document.getElementById('commentInput').value = '';
+  render();
+}
+
+function render(){
+  const list = document.getElementById('commentsList');
+  list.innerHTML = '';
+  comments.forEach(c => {
+    const div = document.createElement('div');
+    div.className = 'comment';
+    if(mode === 'vuln'){
+      div.innerHTML = c; // vulnerable: raw HTML rendered
+    } else {
+      div.textContent = c; // fixed: rendered as plain text
+    }
+    list.appendChild(div);
+  });
+}
+</script>
+</body>
+</html>
